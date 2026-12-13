@@ -65,6 +65,13 @@ public static class VoiceLib
         AddInternal(command, callback);
     }
 
+    /// <summary>Registers a voice command that receives the speaker's Photon actor number.</summary>
+    public static void Add(string command, Action<int> callback)
+    {
+        if (callback == null) throw new ArgumentNullException(nameof(callback));
+        AddInternal(command, speaker => callback(speaker.ActorNumber));
+    }
+
     private static void AddInternal(string command, Action<VoiceSpeaker> callback)
     {
         string phrase = Normalize(command);
