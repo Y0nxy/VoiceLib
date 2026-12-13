@@ -72,6 +72,17 @@ public static class VoiceLib
         AddInternal(command, speaker => callback(speaker.ActorNumber));
     }
 
+    /// <summary>
+    /// Convenience overload: registers a voice command that pops a notification when the
+    /// phrase is heard — no lambda needed. Example: VoiceLib.Add("hello", "hello") shows
+    /// the notification "hello" whenever someone says "hello". Pass a different second
+    /// argument to show a different message than the spoken phrase.
+    /// </summary>
+    public static void Add(string command, string notification, string color = "FFFFFF", bool sound = false)
+    {
+        AddInternal(command, _ => Notification(notification, color, sound));
+    }
+
     private static void AddInternal(string command, Action<VoiceSpeaker> callback)
     {
         string phrase = Normalize(command);
@@ -81,9 +92,14 @@ public static class VoiceLib
             return;
         }
 
-        if (Commands.Any(c => c.Phrase == phrase))
+        // Re-registering the same phrase updates its callback in place, so callers can
+        // swap what a command does at runtime. The phrase set is unchanged, so the
+        // recognizer grammar only needs a rebuild for brand-new phrases.
+        var existing = Commands.Find(c => c.Phrase == phrase);
+        if (existing != null)
         {
-            VoiceLibCore.Plugin.Log.LogWarning($"[VoiceLib] '{phrase}' is already registered; ignoring the duplicate.");
+            existing.Callback = callback;
+            VoiceLibCore.Plugin.Log.LogInfo($"[VoiceLib] Updated voice command '{phrase}' to a new callback.");
             return;
         }
 
@@ -189,5 +205,9 @@ public static class VoiceLib
             at = text.IndexOf(phrase, at + 1, StringComparison.Ordinal);
         }
         return -1;
+    }
+    public static void Notification(string message, string color = "FFFFFF", bool sound = false)
+    {
+        VoiceLibCore.Plugin.Notification(message, color, sound);
     }
 }
