@@ -1,8 +1,8 @@
-﻿using Photon.Voice;
+using Photon.Voice;
 using System;
 using UnityEngine;
 
-namespace PEAKBending.Voice
+namespace VoiceLibCore
 {
     public class VoiceProcessor : IProcessor<float>, IDisposable
     {
@@ -26,7 +26,7 @@ namespace PEAKBending.Voice
 
             // Photon sends whatever this method returns. The old noise gate cleared buf itself, which
             // also muted the quiet parts of your real voice chat. Now only the copy for Vosk is gated.
-            short[]? pcm = ToVoskPcm(buf, _channels, _inputSampleRate, NoiseGateThreshold);
+            short[] pcm = ToVoskPcm(buf, _channels, _inputSampleRate, NoiseGateThreshold);
             if (pcm != null) this._recognizer.FeedAudio(pcm);
             return buf;
         }
@@ -37,7 +37,7 @@ namespace PEAKBending.Voice
         /// low-pass filter a downsample needs (plain interpolation lets hiss above 8 kHz fold into speech).
         /// Frames quieter than gateThreshold (RMS) are sent as silence so Vosk sees the end of speech.
         /// </summary>
-        internal static short[]? ToVoskPcm(float[] data, int channels, int inputSampleRate, float gateThreshold)
+        internal static short[] ToVoskPcm(float[] data, int channels, int inputSampleRate, float gateThreshold)
         {
             if (data == null || channels < 1 || inputSampleRate <= 0) return null;
             int frames = data.Length / channels;
@@ -107,7 +107,7 @@ namespace PEAKBending.Voice
             if (_floatBuffer.Length != buf.Length) _floatBuffer = new float[buf.Length];
             for (int i = 0; i < buf.Length; i++) _floatBuffer[i] = buf[i] / 32768f;
 
-            short[]? pcm = VoiceProcessor.ToVoskPcm(_floatBuffer, _channels, _inputSampleRate, NoiseGateThreshold);
+            short[] pcm = VoiceProcessor.ToVoskPcm(_floatBuffer, _channels, _inputSampleRate, NoiseGateThreshold);
             if (pcm != null) this._recognizer.FeedAudio(pcm);
             return buf;   // your voice chat stays untouched
         }

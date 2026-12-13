@@ -4,17 +4,17 @@ using System.Diagnostics;
 using System.Threading;
 using Vosk;
 
-namespace PEAKBending.Voice
+namespace VoiceLibCore
 {
     public class VoiceRecognizer : IDisposable
     {
-        public event Action<string>? OnPhraseRecognized;
-        public event Action<string>? OnPartialResult;
+        public event Action<string> OnPhraseRecognized;
+        public event Action<string> OnPartialResult;
 
         private VoskRecognizer _recognizer;
         private readonly Model _model;
         private readonly ConcurrentQueue<short[]> _audioQueue = new ConcurrentQueue<short[]>();
-        private Thread? _workerThread;
+        private Thread _workerThread;
         private volatile bool _isRunning;
         private readonly object _disposeLock = new object();
         private bool _disposed;
@@ -22,7 +22,7 @@ namespace PEAKBending.Voice
 
         // Grammar changes are requested from the main thread but applied by the worker,
         // because Vosk's native recognizer is not safe to touch from two threads at once.
-        private volatile string? _pendingGrammar;
+        private volatile string _pendingGrammar;
 
         // About 2 s of audio (chunks are ~20 ms). The old limit of 20 chunks dropped audio as soon as
         // Vosk was busy for half a second, which cut words in half.
@@ -50,7 +50,7 @@ namespace PEAKBending.Voice
                 // accuracy for a fixed command set. "[unk]" is the catch-all so Vosk doesn't
                 // hallucinate matches on unrecognized audio. Adding/removing a command rebuilds
                 // this live (see RebuildGrammar).
-                string grammar = VoiceCommands.BuildGrammarJson();
+                string grammar = VoiceLib.BuildGrammarJson();
                 this._recognizer = new VoskRecognizer(model, 16000f, grammar);
                 this._recognizer.SetMaxAlternatives(0);
                 this._recognizer.SetWords(true);
@@ -60,11 +60,11 @@ namespace PEAKBending.Voice
                 Plugin.Log.LogError("Failed to create VoskRecognizer: " + e.Message);
                 throw;
             }
-            VoiceCommands.GrammarChanged += RebuildGrammar;
+            VoiceLib.GrammarChanged += RebuildGrammar;
         }
 
         /// <summary>Requested from the main thread; applied by the worker thread (Vosk is not thread-safe).</summary>
-        private void RebuildGrammar() => _pendingGrammar = VoiceCommands.BuildGrammarJson();
+        private void RebuildGrammar() => _pendingGrammar = VoiceLib.BuildGrammarJson();
 
         /// <summary>
         /// Vosk's managed binding has no SetGrammar, so a grammar change means swapping in a
@@ -84,11 +84,11 @@ namespace PEAKBending.Voice
                 _hasPendingAudio = false;
                 try { old.Dispose(); } catch { }
 
-                Plugin.Log.LogInfo($"[PEAKBending] Vosk grammar refreshed: {grammar}");
+                Plugin.Log.LogInfo($"[VoiceLib] Vosk grammar refreshed: {grammar}");
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[PEAKBending] Grammar refresh failed, keeping the previous grammar: " + e.Message);
+                Plugin.Log.LogError("[VoiceLib] Grammar refresh failed, keeping the previous grammar: " + e.Message);
             }
         }
 
@@ -99,7 +99,7 @@ namespace PEAKBending.Voice
             this._workerThread = new Thread(new ThreadStart(this.ProcessAudioLoop))
             {
                 IsBackground = true,
-                Name = "PEAKBending Worker Thread"
+                Name = "VoiceLib Worker Thread"
             };
             this._workerThread.Start();
         }
@@ -133,7 +133,7 @@ namespace PEAKBending.Voice
                     {
                         try
                         {
-                            string? grammar = _pendingGrammar;
+                            string grammar = _pendingGrammar;
                             if (grammar != null)
                             {
                                 _pendingGrammar = null;
@@ -143,7 +143,7 @@ namespace PEAKBending.Voice
                             if (!_loggedFirstAudio)
                             {
                                 _loggedFirstAudio = true;
-                                Plugin.Log.LogInfo($"[PEAKBending] Receiving audio {_label} ({data.Length} samples per chunk at 16 kHz).");
+                                Plugin.Log.LogInfo($"[VoiceLib] Receiving audio {_label} ({data.Length} samples per chunk at 16 kHz).");
                             }
 
                             _hasPendingAudio = true;
@@ -158,7 +158,7 @@ namespace PEAKBending.Voice
                         }
                         catch (Exception e)
                         {
-                            Plugin.Log.LogError("[PEAKBending] Vosk Loop Error: " + e.Message);
+                            Plugin.Log.LogError("[VoiceLib] Vosk loop error: " + e.Message);
                         }
                         continue;
                     }
@@ -175,7 +175,7 @@ namespace PEAKBending.Voice
                         }
                         catch (Exception e)
                         {
-                            Plugin.Log.LogError("[PEAKBending] Vosk FinalResult Error: " + e.Message);
+                            Plugin.Log.LogError("[VoiceLib] Vosk FinalResult error: " + e.Message);
                         }
                     }
 
@@ -237,7 +237,7 @@ namespace PEAKBending.Voice
 
         public void Dispose()
         {
-            VoiceCommands.GrammarChanged -= RebuildGrammar;
+            VoiceLib.GrammarChanged -= RebuildGrammar;
             this.Stop();
             lock (_disposeLock)
             {

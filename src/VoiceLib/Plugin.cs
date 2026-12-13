@@ -1,7 +1,8 @@
 using BepInEx;
 using BepInEx.Logging;
+using UnityEngine;
 
-namespace VoiceLib
+namespace VoiceLibCore
 {
     [BepInAutoPlugin]
     public partial class Plugin : BaseUnityPlugin
@@ -11,21 +12,42 @@ namespace VoiceLib
         private void Awake()
         {
             // BepInEx gives us a logger which we can use to log information.
-            // See https://lethal.wiki/dev/fundamentals/logging
             Log = Logger;
 
-            // BepInEx also gives us a config file for easy configuration.
-            // See https://lethal.wiki/dev/intermediate/custom-configs
+            VoiceListener.SetupConfig(Config);
 
-            // We can apply our hooks here.
-            // See https://lethal.wiki/dev/fundamentals/patching-code
+            // One persistent listener object hooks Vosk into your microphone and into every
+            // other player's voice; other mods register commands with VoiceLib.Add(...).
+            GameObject listenerObject = new GameObject("VoiceLib Listener");
+            listenerObject.AddComponent<VoiceListener>();
+            DontDestroyOnLoad(listenerObject);
 
             // Log our awake here so we can see it in LogOutput.log file
             Log.LogInfo($"Plugin {Name} is loaded!");
+            AddCommands();
         }
-        public void log(string message)
+        static void AddCommands()
         {
-            Log.LogInfo(message);
+            VoiceLib.Add("test", () => Notification("Test command executed!"));
+        }
+        public static void Notification(string message, string color = "FFFFFF", bool sound = false)
+        {
+            log("Notification: " + message);
+            PlayerConnectionLog connectionLog = FindAnyObjectByType<PlayerConnectionLog>();
+            if (connectionLog == null) return;
+            string formattedMessage = $"<color=#{color}>{message}</color>";
+            connectionLog.AddMessage(formattedMessage);
+            if (connectionLog.sfxJoin != null && sound)
+            {
+                connectionLog.sfxJoin.Play(default(Vector3));
+            }
+        }
+        public static void log(string message, bool isError = false)
+        {
+            if (isError)
+                Log.LogError(message);
+            else
+                Log.LogInfo(message);
         }
     }
 }

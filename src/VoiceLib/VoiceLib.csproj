@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <!-- Project properties -->
   <PropertyGroup>
     <!-- This is the most appropriate target framework for the game's Unity version. -->
@@ -9,6 +9,7 @@
     <AssemblyTitle>VoiceLib</AssemblyTitle>
     <!-- The version number for your assembly, BepInEx plugin, and Thunderstore package. -->
     <Version>0.1.0</Version>
+	<Nullable>disable</Nullable>
   </PropertyGroup>
 
   <!-- ThunderPipe properties -->
@@ -41,9 +42,34 @@
       <ModFile Include="./Assets/bundle" Destination="plugins/" />
     -->
   </ItemGroup>
+  <!-- Speech recognition: managed Vosk.dll plus the native libvosk.dll and its
+       runtime dependencies. The package's build targets only copy the native
+       libs automatically, so the managed Vosk.dll is copied explicitly below. -->
   <ItemGroup>
     <PackageReference Include="Vosk" Version="0.3.38" />
+    <None Include="$(NuGetPackageRoot)vosk\0.3.38\lib\netstandard2.0\Vosk.dll"
+          Link="Vosk.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Ship the Vosk language model next to our DLL; VoiceListener loads it from there. -->
+  <ItemGroup>
+    <None Include="vosk-model\**\*" LinkBase="vosk-model" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Deploy everything the recognizer needs at runtime (managed + native Vosk
+       assemblies and the language model) next to the plugin, and include it all
+       in the Thunderstore package. ModFile items are also mapped to the package
+       by Directory.Build.targets. -->
+  <Target Name="AddVoiceRuntimeFilesToModFiles" BeforeTargets="DeployFiles;MapModFilesForThunderPipe">
+    <ItemGroup>
+      <ModFile Include="$(OutDir)Vosk.dll" Destination="plugins/" />
+      <ModFile Include="$(OutDir)libvosk.dll" Destination="plugins/" />
+      <ModFile Include="$(OutDir)libgcc_s_seh-1.dll" Destination="plugins/" />
+      <ModFile Include="$(OutDir)libstdc++-6.dll" Destination="plugins/" />
+      <ModFile Include="$(OutDir)libwinpthread-1.dll" Destination="plugins/" />
+      <ModFile Include="$(OutDir)vosk-model\**\*" Destination="plugins/vosk-model/" />
+    </ItemGroup>
+  </Target>
 
   <!-- Thunderstore package metadata -->
   <ItemGroup>
@@ -59,7 +85,6 @@
     -->
     <ThunderstoreDependency Include="BepInEx-BepInExPack_PEAK" Version="5.4.75301" />
   </ItemGroup>
-
   <!--
     To reference mod assemblies from Thunderstore packages via NuGet,
     this project includes the following NuGet feed:
@@ -77,4 +102,7 @@
     Note that this does NOT mark the package as a dependency
     for your Thunderstore package.
   -->
+	<Target Name="CopyDllOnly" AfterTargets="Build">
+		<Copy SourceFiles="$(TargetDir)$(TargetName).dll" DestinationFolder="C:\Users\yonij\AppData\Roaming\com.kesomannen.gale\peak\profiles\modTesting\BepInEx\plugins\YonDev-VoiceLib" SkipUnchangedFiles="true" />
+	</Target>
 </Project>
