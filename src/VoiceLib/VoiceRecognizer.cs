@@ -34,6 +34,11 @@ namespace VoiceLibCore
         // keeps flowing, there Vosk's own end-of-speech detection (AcceptWaveform == true) fires first.
         private const int EndOfSpeechGapMs = 400;
 
+        // A grammar-constrained Vosk will force whatever noise reaches it onto the few registered
+        // words, so background hum and compression artifacts come back as confident-looking matches.
+        // Real speech scores well above this; anything below is treated as a hallucination and dropped.
+        private const float MinRecognitionConfidence = 0.8f;
+
         private readonly Stopwatch _sinceLastAudio = new Stopwatch();
         private bool _hasPendingAudio;
         private bool _loggedFirstAudio;
@@ -197,6 +202,37 @@ namespace VoiceLibCore
             }
         }
 
+        /// <summary>
+        /// True when at least one recognized word's confidence is high enough to count as real speech.
+        /// Vosk's result JSON (SetWords(true)) carries per-word "conf" values before the "text" key.
+        /// If the JSON carries no confidence data at all, the result is allowed through rather than
+        /// silently breaking recognition.
+        /// </summary>
+        private static bool HasConfidentWord(string json)
+        {
+            const string marker = "\"conf\":";
+            int from = 0;
+            bool foundAny = false;
+            while (true)
+            {
+                int idx = json.IndexOf(marker, from, StringComparison.Ordinal);
+                if (idx == -1) return !foundAny;
+                from = idx + marker.Length;
+
+                int end = from;
+                while (end < json.Length &&
+                       (char.IsDigit(json[end]) || json[end] == '.' || json[end] == '-')) end++;
+
+                if (end > from && float.TryParse(json.Substring(from, end - from),
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out float conf))
+                {
+                    foundAny = true;
+                    if (conf >= MinRecognitionConfidence) return true;
+                }
+            }
+        }
+
         private bool ExtractAndFire(string json, bool isPartial)
         {
             if (string.IsNullOrEmpty(json)) return false;
@@ -222,6 +258,14 @@ namespace VoiceLibCore
             text = text.Trim();
 
             if (string.IsNullOrEmpty(text)) return false;
+
+            // Final results carry per-word confidence (SetWords(true)); drop matches that only a
+            // noise-forced decoder would produce. Partial results have no conf data, so they pass.
+            if (!isPartial && !HasConfidentWord(json))
+            {
+                Plugin.Log.LogInfo($"[VoiceLib] Ignored low-confidence recognition '{text}' from {_label}.");
+                return false;
+            }
 
             if (isPartial)
             {

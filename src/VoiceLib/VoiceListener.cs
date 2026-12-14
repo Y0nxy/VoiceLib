@@ -33,6 +33,8 @@ namespace VoiceLibCore
 
         public static ConfigEntry<bool> EnableMyVoice = null!;
         public static ConfigEntry<bool> EnableOtherVoices = null!;
+        public static ConfigEntry<bool> HostOnly = null!;
+        static bool isHost => PhotonNetwork.IsConnectedAndReady && PhotonNetwork.IsMasterClient;
 
         private static Model _model;
         private static FieldInfo _recorderVoiceField;
@@ -57,6 +59,9 @@ namespace VoiceLibCore
                 "When true, your own spoken words can trigger voice commands.");
             EnableOtherVoices = config.Bind("VoiceLib", "Enable Other Players", true,
                 "When true, words spoken by other players can trigger voice commands on your machine.");
+            HostOnly = config.Bind("VoiceLib", "Host Only", false,
+                "When true, voice detection is disabled entirely unless YOU are the host of the room. " +
+                "It follows your host status: stop checking when you're not host, resume when you are.");
         }
 
         private void Awake()
@@ -131,6 +136,15 @@ namespace VoiceLibCore
         private void UpdatePipeline()
         {
             if (_model == null) return;
+
+            // Host-only mode: non-hosts don't set up listening at all.
+            if (HostOnly.Value && !isHost)
+            {
+                ReleaseLocalHook();
+                RemoveRemoteHooks();
+                return;
+            }
+
             int myActorNum = PhotonNetwork.LocalPlayer?.ActorNumber ?? 0;
 
             UpdateLocalHook(myActorNum);
@@ -312,6 +326,7 @@ namespace VoiceLibCore
 
             if (isSelf && !EnableMyVoice.Value) return;
             if (!isSelf && !EnableOtherVoices.Value) return;
+            if (HostOnly.Value && !isHost) return;
 
             string speakerName = isSelf
                 ? (PhotonNetwork.LocalPlayer?.NickName ?? "you")
@@ -350,7 +365,26 @@ namespace VoiceLibCore
     {
         private volatile VoiceRecognizer _recognizer;
         private volatile int _inputSampleRate;
-        private const float NoiseGateThreshold = 0.005f;
+
+        // Remote voice chat streams nonstop, including comfort noise and compression artifacts.
+        // The old 0.005 gate (-46 dB) let all of that through, and the constrained Vosk grammar then
+        // forced the hum onto the one registered word, so silent players "said hello". Real speech
+        // RMS is far above this; anything below it is treated as silence.
+        private const float NoiseGateThreshold = 0.01f;
+
+        // Temporal speech-activity gate on top of the level gate. Noise bursts are short; speech
+        // lasts for seconds. We only start feeding the recognizer after a few consecutive loud
+        // buffers, keep feeding through short word pauses, and STOP feeding entirely once the
+        // sound has been quiet for the hangover period. That silence makes the recognizer's
+        // queue drain so its end-of-speech timer can fire the final result and reset the decoder,
+        // instead of the old behaviour of streaming zero-filled buffers forever (which left the
+        // decoder drifting through noise and hallucinating "hello" from silent players).
+        private const int AttackBuffers = 3;          // consecutive loud buffers to start (~60 ms at 48 kHz)
+        private const float HangoverSeconds = 0.45f; // keep feeding through brief pauses between words
+
+        private bool _feeding;
+        private int _loudStreak;
+        private float _silenceSeconds;
 
         public void Init(VoiceRecognizer recognizer, int inputSampleRate)
         {
@@ -362,9 +396,49 @@ namespace VoiceLibCore
         {
             VoiceRecognizer recognizer = _recognizer;
             if (recognizer == null || data == null || data.Length == 0) return;
+            if (channels < 1) channels = 1;
 
+            float frameSeconds = (float)data.Length / channels / Mathf.Max(1, _inputSampleRate);
+            float rms = ComputeRms(data);
+
+            if (rms >= NoiseGateThreshold)
+            {
+                _loudStreak++;
+                _silenceSeconds = 0f;
+                if (!_feeding)
+                {
+                    if (_loudStreak < AttackBuffers) return;
+                    _feeding = true;
+                }
+                Feed(recognizer, data, channels);
+                return;
+            }
+
+            _loudStreak = 0;
+            if (!_feeding) return; // idle: feed nothing at all so the recognizer can reset
+
+            _silenceSeconds += frameSeconds;
+            if (_silenceSeconds >= HangoverSeconds)
+            {
+                _feeding = false;
+                _loudStreak = 0;
+                return;
+            }
+
+            Feed(recognizer, data, channels);
+        }
+
+        private void Feed(VoiceRecognizer recognizer, float[] data, int channels)
+        {
             short[] pcm = VoiceProcessor.ToVoskPcm(data, channels, _inputSampleRate, NoiseGateThreshold);
             if (pcm != null) recognizer.FeedAudio(pcm);
+        }
+
+        private static float ComputeRms(float[] data)
+        {
+            double sum = 0;
+            for (int i = 0; i < data.Length; i++) sum += (double)data[i] * data[i];
+            return (float)Math.Sqrt(sum / data.Length);
         }
 
         void OnDestroy()

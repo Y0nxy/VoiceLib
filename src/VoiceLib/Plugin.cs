@@ -28,6 +28,7 @@ namespace VoiceLibCore
         }
         static void AddCommands()
         {
+            //VoiceLib.Add("test", "test Success");
         }
         public static void Notification(string message, string color = "FFFFFF", bool sound = false)
         {
